@@ -1,0 +1,106 @@
+
+#include <Arduino.h>
+#include <Wire.h>
+#include <Adafruit_NeoPixel.h>
+
+#define LM75_ADDR 0x4A       // direccion que me leyo el scanner 
+#define SDA_PIN   21
+#define SCL_PIN   22
+
+// UART con STM32 
+#define RX2_PIN   16   
+#define TX2_PIN   17   
+
+HardwareSerial STMSerial(2);   // UART2 de la ESP32
+
+// ---------------- LM75 + simulación ----------------
+
+float readTemperatureLM75_real() {
+  Wire.beginTransmission(LM75_ADDR);
+  Wire.write((uint8_t)0x00);
+  uint8_t err = Wire.endTransmission(true); 
+
+  if (err != 0) {
+    Serial.print("endTransmission error = ");
+    Serial.println(err);
+    return -1000.0f;
+  }
+
+  delay(5);
+
+  uint8_t n = Wire.requestFrom((uint8_t)LM75_ADDR, (uint8_t)2, (uint8_t)true);
+
+  if (n < 2) {
+    Serial.print("Bytes recibidos = ");
+    Serial.println(n);
+    return -1000.0f;
+  }
+
+  uint8_t msb = Wire.read();
+  uint8_t lsb = Wire.read();
+
+  int16_t raw = (msb << 8) | lsb;
+  raw >>= 7;
+  float tempC = raw * 0.5f;
+  return tempC;
+}
+
+float getTemperature() {
+  float t = readTemperatureLM75_real();
+  if (t == -1000.0f) {
+    static float fake = 25.0f;
+    fake += 0.5f;
+    if (fake > 32.0f) fake = 25.0f;
+    Serial.print("Usando temperatura simulada: ");
+    Serial.println(fake);
+    return fake;
+  }
+  return t;
+}
+
+// ---------------- PROTOCOLO UART CON STM32 ----------------
+
+String line = "";
+
+void setup() {
+  Serial.begin(115200);                      
+  Wire.begin(SDA_PIN, SCL_PIN);
+  Wire.setClock(100000);
+
+  STMSerial.begin(115200, SERIAL_8N1, RX2_PIN, TX2_PIN);  
+
+  delay(500);
+  Serial.println("ESP32 listo (LM75 + UART con STM32)");
+}
+
+void loop() {
+  // Leer datos que vengan del STM32 por UART2
+  while (STMSerial.available()) {
+    char c = STMSerial.read();
+    Serial.print("RX char STM32: ");
+    Serial.println(c);        
+
+    if (c == '\n') {
+      Serial.print("Linea recibida de STM32: ");
+      Serial.println(line);    
+
+      if (line == "GET") {
+        float temp = getTemperature();
+        char buffer[32];
+        snprintf(buffer, sizeof(buffer), "%.2f\n", temp);
+
+        
+        STMSerial.print(buffer);
+
+        
+        Serial.print("Respuesta enviada al STM32: ");
+        Serial.print(buffer);
+      }
+      line = "";
+    } else if (c != '\r') {
+      line += c;
+    }
+  }
+
+
+}
